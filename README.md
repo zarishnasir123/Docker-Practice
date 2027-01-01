@@ -8,9 +8,12 @@ I'm learning Docker step by step as part of my backend engineering journey. This
 | --- | --- |
 | `docker-config-practice/` | Small Flask web API and its Dockerfile, for practicing ports, environment variables and build arguments |
 | `cache-practice/` | Small script that uses `requests`, for practicing layer caching, `.dockerignore` and multi-stage builds |
-| `django-docker-practice/` | Small Django project with one JSON page, for practicing how to run a web framework in a container and connect it to PostgreSQL |
+| `django-docker-practice/` | Small Django project with one JSON page, for practicing how to run a web framework in a container, connect it to PostgreSQL and add a background worker with Docker Compose |
 | `volumes-practice/` | Small script that counts its visits, for practicing volumes and data persistence |
 | `bind-mount-practice/` | Text files shared between my machine and a container, for practicing bind mounts |
+| `compose-practice/` | Compose file that starts nginx and PostgreSQL together |
+| `tag-practice/` | Small script with a version number, for practicing image tags and Docker Hub |
+| `security-practice/` | Small script that prints its user ID, for practicing how to run a container without root |
 | `app.py` | Python script that prints which mode it's running in |
 | `Dockerfile` | Instructions for building the script's image |
 | `config/settings.txt` | Sample file for practicing how to copy a folder into an image |
@@ -105,13 +108,18 @@ The script's Dockerfile also uses `ENTRYPOINT`, which is covered in [exercise 4]
 - **Named volumes:** Docker keeps them outside the container, so the data stays when the container is deleted. A new container can use the same volume.
 - **Bind mounts:** they share a folder on my machine with the container, so changes on either side show up on the other.
 - **Networks:** containers on the same custom network can reach each other by name. On the default network they need an IP address, which can change.
+- **Docker Compose:** one `compose.yaml` file describes all the containers, ports, settings and volumes of a project, and `docker compose up` starts them together on their own network.
+- **Health checks:** a container can be running before the program inside it is ready. A health check tests the program, and another service can wait until it passes.
+- **Tags:** a tag is a name that points to an image, so several tags can point to the same one. `latest` is just the default tag, and it doesn't always mean the newest version.
+- **Docker Hub:** to push an image there, its name has to start with my Docker Hub username.
+- **Running without root:** containers run as root unless the image sets another user. With `USER` in the Dockerfile, the app gets fewer permissions inside the container.
 - **Finding out why a container disappeared:** with `-d --rm`, a container that crashes is deleted along with its logs. Running it without `-d` shows the error in the terminal.
 - **Container lifecycle:** a container runs for as long as its main process does. The script's container exits when the script finishes, while the web API keeps running until I stop it.
 - **Image size:** on my machine, the `python:3.12` image takes 1.62 GB, while my script's image built on `python:3.12-slim` takes 178 MB. Installing `requests` or Flask brings that to about 200 MB.
 
 ## Exercises
 
-Exercises 1 to 4 use the script in the main folder, which is currently set up for exercise 4. To try an earlier one, uncomment its code in `app.py` and the `Dockerfile`, comment out the current code, and rebuild the image. Exercises 5 to 7 use the web API in `docker-config-practice`, exercises 8 to 10 use `cache-practice`, and exercises 11 and 16 use `django-docker-practice`. Exercises 12 and 13 use `volumes-practice` and `bind-mount-practice`. Exercises 14 and 15 only need official images.
+Exercises 1 to 4 use the script in the main folder, which is currently set up for exercise 4. To try an earlier one, uncomment its code in `app.py` and the `Dockerfile`, comment out the current code, and rebuild the image. Exercises 5 to 7 use the web API in `docker-config-practice`, exercises 8 to 10 use `cache-practice`, and exercises 11, 16 and 18 use `django-docker-practice`. Exercises 12 and 13 use `volumes-practice` and `bind-mount-practice`. Exercises 14 and 15 only need official images. Exercises 17, 19 and 20 use `compose-practice`, `tag-practice` and `security-practice`.
 
 ### 1. Rebuild an image after changing the code
 
@@ -477,11 +485,12 @@ docker exec practice-web python manage.py migrate
 Open <http://localhost:8087> in a browser. The response is:
 
 ```json
-{"message": "Live code changes are working", "environment": "development"}
+{"message": "Live code changes are working", "environment": "local"}
 ```
 
 - `DB_HOST=practice-db` is the database container's name. Django can use it because both containers are on `django-db-network`.
 - `settings.py` reads the database settings from environment variables, so the password isn't in the code.
+- `environment` is `local` because the Dockerfile no longer sets `APP_ENV`, so the code uses its own default.
 - Only Django publishes a port. The database can't be reached from my machine's ports, only from containers on its network.
 
 To see code changes without rebuilding, share the project folder with the container by adding this to the `docker run` command for Django:
@@ -491,6 +500,125 @@ To see code changes without rebuilding, share the project folder with the contai
 ```
 
 Django's development server then reloads each time a file is saved.
+
+### 17. Start several containers with Docker Compose
+
+Until now, each container needed its own long `docker run` command. Compose puts those settings in one file. [`compose-practice/compose.yaml`](compose-practice/compose.yaml) describes two services: an nginx web server and a PostgreSQL database.
+
+| In `compose.yaml` | Same as |
+| --- | --- |
+| `image: postgres:17` | The image name in `docker run` |
+| `ports:` | `-p` |
+| `environment:` | `-e` |
+| `volumes:` | `-v`, and `docker volume create` for the volumes listed at the end of the file |
+
+Start both from the `compose-practice` folder:
+
+```bash
+cd compose-practice
+docker compose up -d
+docker compose ps
+```
+
+Open <http://localhost:8090> in a browser to see the nginx welcome page.
+
+- Compose also creates a network for the project, so the containers can reach each other by service name.
+- It names everything after the folder, such as `compose-practice-web-1` for a container and `compose-practice_db-data` for the volume.
+
+Stop and remove the containers when you're done:
+
+```bash
+docker compose down
+```
+
+The volume stays, so the database keeps its data. `docker compose down -v` deletes the volume too.
+
+### 18. Add a background worker with Docker Compose
+
+Backend projects often run a second process next to the web app, for example to send emails. The [Compose file in `django-docker-practice`](django-docker-practice/compose.yaml) has three services: `web`, `worker` and `db`. The worker only prints a message every five seconds, so I can focus on how the services work together.
+
+```bash
+cd django-docker-practice
+docker compose up -d --build
+docker compose logs worker
+```
+
+The log shows the worker running:
+
+```text
+worker-1  | Background worker is processing...
+worker-1  | Background worker is processing...
+```
+
+- `web` and `worker` are built from the same Dockerfile. `command` in the Compose file replaces the Dockerfile's `CMD`, so the worker runs `worker.py` instead of the Django server.
+- The `db` service has a health check that runs `pg_isready` every five seconds.
+- `depends_on` with `condition: service_healthy` makes the worker wait until that check passes.
+
+**Still to do:** only `worker` has the database settings, so Django can't connect to the database and its page on port 8088 doesn't load yet. `web` needs the same `environment` and `depends_on` sections.
+
+The password in both Compose files is only for practice on my machine. In a real project it belongs in a `.env` file that isn't committed.
+
+### 19. Tag image versions and push one to Docker Hub
+
+The script in `tag-practice` prints its version. I built version 1.0, changed the number in `app.py` and built version 2.0. The file is at 2.0 now, so change it to 1.0 before the first build:
+
+```bash
+docker build -t tag-demo:1.0 tag-practice
+```
+
+Then change it back to 2.0 and build again:
+
+```bash
+docker build -t tag-demo:2.0 tag-practice
+docker tag tag-demo:2.0 tag-demo:latest
+```
+
+| Command | Output |
+| --- | --- |
+| `docker run --rm tag-demo:1.0` | `Application Version 1.0` |
+| `docker run --rm tag-demo:2.0` | `Application Version 2.0` |
+| `docker run --rm tag-demo:latest` | `Application Version 2.0` |
+
+- Version 1.0 still works after building 2.0, so I can go back to it at any time.
+- `docker images` shows the same image ID for `2.0` and `latest`, because both tags point to one image.
+
+To push version 2.0 to Docker Hub, I gave it a name that starts with my username. Use your own username here:
+
+```bash
+docker login
+docker tag tag-demo:2.0 zarishnasir123/tag-demo:2.0
+docker push zarishnasir123/tag-demo:2.0
+```
+
+Pulling it again with `docker pull zarishnasir123/tag-demo:2.0` showed that it had reached Docker Hub.
+
+### 20. Run a container without root
+
+`docker run --rm python:3.12-slim whoami` prints `root`, so an app in that image runs as root by default. The Dockerfile in `security-practice` creates a normal user and switches to it:
+
+```dockerfile
+RUN useradd --create-home appuser
+COPY app.py .
+USER appuser
+```
+
+The script prints the ID of the user it runs as:
+
+```bash
+docker build -t security-demo security-practice
+docker run --rm security-demo
+docker run --rm --user root security-demo
+docker run --rm security-demo touch test.txt
+```
+
+| Command | Result |
+| --- | --- |
+| Default | `User ID: 1000`, which is `appuser` |
+| With `--user root` | `User ID: 0`, which is root |
+| `touch test.txt` as `appuser` | `Permission denied`, because `/app` belongs to root |
+
+- If someone breaks into the app, they don't get root permissions inside the container.
+- `RUN` and `useradd` don't work in PowerShell. `RUN` is a Dockerfile instruction, and `useradd` is a Linux command that runs inside the image during the build.
 
 ## Useful commands
 
@@ -518,6 +646,16 @@ Django's development server then reloads each time a file is saved.
 | `docker network ls` | List networks |
 | `docker network inspect <network>` | Show a network's details and the containers on it |
 | `docker run --network <network> <image>` | Start a container on a network |
+| `docker run --user root <image>` | Start a container as a different user |
+| `docker compose up -d` | Create and start everything in `compose.yaml` |
+| `docker compose up -d --build` | Same, but rebuild the images first |
+| `docker compose ps` | List the project's containers |
+| `docker compose logs <service>` | Show a service's output |
+| `docker compose down` | Stop and remove the project's containers and network |
+| `docker compose down -v` | Same, but also delete its volumes and their data |
+| `docker tag <image> <new name>` | Give an image another name or tag |
+| `docker login` | Log in to Docker Hub |
+| `docker push <username>/<image>:<tag>` | Upload an image to Docker Hub |
 | `docker ps` | List running containers |
 | `docker ps -a` | List all containers, including stopped ones |
 | `docker logs <container>` | Show a container's output |
@@ -546,5 +684,9 @@ Django's development server then reloads each time a file is saved.
 - [x] Keep a PostgreSQL database in a volume
 - [x] Connect containers over a Docker network
 - [x] Connect Django to PostgreSQL over a Docker network
+- [x] Start several containers with Docker Compose
+- [x] Run a background worker that waits for a healthy database
+- [x] Tag image versions
+- [x] Push an image to Docker Hub
+- [x] Run a container without root
 - [ ] Run an API and a database together with Docker Compose
-- [ ] Push an image to Docker Hub

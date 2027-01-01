@@ -1,0 +1,17 @@
+services:
+  web:
+    image: nginx:alpine
+    ports:
+      - "127.0.0.1:8090:80"
+
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: django
+      POSTGRES_PASSWORD: practice123
+      POSTGRES_DB: practice_db
+    volumes:
+      - db-data:/var/lib/postgresql/data
+
+volumes:
+  db-data:
