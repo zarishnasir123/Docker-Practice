@@ -1,0 +1,5 @@
+# 6. Keep files the app doesn't need out of the build
+.env
+.git/
+.venv/
+**/__pycache__/

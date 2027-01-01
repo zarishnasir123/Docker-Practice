@@ -14,6 +14,8 @@ I'm learning Docker step by step as part of my backend engineering journey. This
 | `compose-practice/` | Compose file that starts nginx and PostgreSQL together |
 | `tag-practice/` | Small script with a version number, for practicing image tags and Docker Hub |
 | `security-practice/` | Small script that prints its user ID, for practicing how to run a container without root |
+| `secrets-practice/` | Small script that reads a password from a file, for practicing Compose secrets |
+| `production-practice/` | Small Flask app set up with production best practices |
 | `app.py` | Python script that prints which mode it's running in |
 | `Dockerfile` | Instructions for building the script's image |
 | `config/settings.txt` | Sample file for practicing how to copy a folder into an image |
@@ -113,13 +115,15 @@ The script's Dockerfile also uses `ENTRYPOINT`, which is covered in [exercise 4]
 - **Tags:** a tag is a name that points to an image, so several tags can point to the same one. `latest` is just the default tag, and it doesn't always mean the newest version.
 - **Docker Hub:** to push an image there, its name has to start with my Docker Hub username.
 - **Running without root:** containers run as root unless the image sets another user. With `USER` in the Dockerfile, the app gets fewer permissions inside the container.
+- **Secrets:** Compose can give a container a password as a file in `/run/secrets`, so it isn't in the code, the image or the environment variables.
+- **Running in production:** the app needs a production server, a health check, a restart policy and a memory limit, as well as a small image and a user that isn't root.
 - **Finding out why a container disappeared:** with `-d --rm`, a container that crashes is deleted along with its logs. Running it without `-d` shows the error in the terminal.
 - **Container lifecycle:** a container runs for as long as its main process does. The script's container exits when the script finishes, while the web API keeps running until I stop it.
 - **Image size:** on my machine, the `python:3.12` image takes 1.62 GB, while my script's image built on `python:3.12-slim` takes 178 MB. Installing `requests` or Flask brings that to about 200 MB.
 
 ## Exercises
 
-Exercises 1 to 4 use the script in the main folder, which is currently set up for exercise 4. To try an earlier one, uncomment its code in `app.py` and the `Dockerfile`, comment out the current code, and rebuild the image. Exercises 5 to 7 use the web API in `docker-config-practice`, exercises 8 to 10 use `cache-practice`, and exercises 11, 16 and 18 use `django-docker-practice`. Exercises 12 and 13 use `volumes-practice` and `bind-mount-practice`. Exercises 14 and 15 only need official images. Exercises 17, 19 and 20 use `compose-practice`, `tag-practice` and `security-practice`.
+Exercises 1 to 4 use the script in the main folder, which is currently set up for exercise 4. To try an earlier one, uncomment its code in `app.py` and the `Dockerfile`, comment out the current code, and rebuild the image. Exercises 5 to 7 use the web API in `docker-config-practice`, exercises 8 to 10 use `cache-practice`, and exercises 11, 16 and 18 use `django-docker-practice`. Exercises 12 and 13 use `volumes-practice` and `bind-mount-practice`. Exercises 14 and 15 only need official images. Exercises 17, 19 and 20 use `compose-practice`, `tag-practice` and `security-practice`. Exercises 21 and 22 use `secrets-practice` and `production-practice`.
 
 ### 1. Rebuild an image after changing the code
 
@@ -556,7 +560,7 @@ worker-1  | Background worker is processing...
 
 **Still to do:** only `worker` has the database settings, so Django can't connect to the database and its page on port 8088 doesn't load yet. `web` needs the same `environment` and `depends_on` sections.
 
-The password in both Compose files is only for practice on my machine. In a real project it belongs in a `.env` file that isn't committed.
+The password in both Compose files is only for practice on my machine. In a real project it belongs in a file that isn't committed, as in [exercise 21](#21-keep-a-password-in-a-secret-file).
 
 ### 19. Tag image versions and push one to Docker Hub
 
@@ -620,6 +624,79 @@ docker run --rm security-demo touch test.txt
 - If someone breaks into the app, they don't get root permissions inside the container.
 - `RUN` and `useradd` don't work in PowerShell. `RUN` is a Dockerfile instruction, and `useradd` is a Linux command that runs inside the image during the build.
 
+### 21. Keep a password in a secret file
+
+The script in `secrets-practice` gets its normal settings from a `.env` file and its password from a Compose secret. Git ignores both files, so create them first:
+
+| File in `secrets-practice` | Content |
+| --- | --- |
+| `.env` | `APP_ENV=development` on one line and `DB_HOST=postgres` on the next |
+| `secrets/db_password.txt` | Any practice password |
+
+Then run the script from that folder:
+
+```bash
+cd secrets-practice
+docker compose run --rm --build app
+```
+
+Expected output:
+
+```text
+Environment: development
+Database host: postgres
+Password configured: True
+```
+
+- `env_file` turns the lines in `.env` into environment variables.
+- `secrets` puts the password in the container as the file `/run/secrets/db_password`, and the script reads it from there.
+- The Dockerfile only copies `app.py`, so the password isn't in the image.
+
+My first run failed with `Is a directory: '/run/secrets/db_password'`. The password file wasn't in the `secrets` folder, so Docker created an empty folder with its name. I had to delete that folder before I could put the file in its place.
+
+### 22. Prepare an app for production
+
+`production-practice` is a small Flask app that brings together ten good habits. The comments in its files use the same numbers:
+
+| # | Best practice | Why |
+| --- | --- | --- |
+| 1 | Small base image with a fixed version | Smaller downloads, and the Python version doesn't change by surprise |
+| 2 | Install packages before copying the code | Code changes build faster |
+| 3 | Run as a normal user | Fewer permissions if someone breaks into the app |
+| 4 | Health check | Docker can tell whether the app still responds |
+| 5 | `gunicorn` instead of Flask's development server | The development server isn't made for real traffic |
+| 6 | `.dockerignore` | Keeps files the app doesn't need out of the build |
+| 7 | A version tag on the image | I can tell releases apart and go back to an older one |
+| 8 | Settings in environment variables | The same image works in every environment |
+| 9 | `restart: unless-stopped` | The app starts again after a crash |
+| 10 | `mem_limit: 256m` | One container can't use all the memory |
+
+Start it from its folder:
+
+```bash
+cd production-practice
+docker compose up -d --build
+docker compose ps
+```
+
+After about 10 seconds, the status shows `(healthy)`. Open <http://localhost:8091> in a browser. The response is:
+
+```json
+{"environment":"production","message":"Production practice is running"}
+```
+
+To test the restart policy, stop the app's main process from inside the container:
+
+```bash
+docker compose exec app python -c "import os; os.kill(1, 15)"
+docker compose ps
+```
+
+Docker starts the app again, so the page still opens and the "Up" time starts over.
+
+- The restart policy reacts when the app stops. An app that still runs but fails its health check is only marked `unhealthy`, and Docker doesn't restart it.
+- The container also starts again with Docker Desktop, until `docker compose down` removes it.
+
 ## Useful commands
 
 | Command | What it does |
@@ -651,6 +728,8 @@ docker run --rm security-demo touch test.txt
 | `docker compose up -d --build` | Same, but rebuild the images first |
 | `docker compose ps` | List the project's containers |
 | `docker compose logs <service>` | Show a service's output |
+| `docker compose run --rm <service>` | Run a service once and remove its container when it exits |
+| `docker compose exec <service> <command>` | Run a command inside a running service |
 | `docker compose down` | Stop and remove the project's containers and network |
 | `docker compose down -v` | Same, but also delete its volumes and their data |
 | `docker tag <image> <new name>` | Give an image another name or tag |
@@ -658,6 +737,7 @@ docker run --rm security-demo touch test.txt
 | `docker push <username>/<image>:<tag>` | Upload an image to Docker Hub |
 | `docker ps` | List running containers |
 | `docker ps -a` | List all containers, including stopped ones |
+| `docker stats --no-stream` | Show how much CPU and memory containers use |
 | `docker logs <container>` | Show a container's output |
 | `docker stop <container>` | Stop a running container |
 | `docker rm <container>` | Remove a stopped container |
@@ -689,4 +769,6 @@ docker run --rm security-demo touch test.txt
 - [x] Tag image versions
 - [x] Push an image to Docker Hub
 - [x] Run a container without root
+- [x] Keep a password in a Compose secret
+- [x] Set up an app with production best practices
 - [ ] Run an API and a database together with Docker Compose

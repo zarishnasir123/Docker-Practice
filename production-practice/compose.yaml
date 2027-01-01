@@ -1,0 +1,10 @@
+services:
+  app:
+    build: .
+    image: production-demo:1.0 # 7. Give every release a version
+    ports:
+      - "127.0.0.1:8091:8000"
+    environment:
+      APP_ENV: production # 8. Keep settings outside the code
+    restart: unless-stopped # 9. Start again after a crash
+    mem_limit: 256m # 10. Don't let one container use all the memory
