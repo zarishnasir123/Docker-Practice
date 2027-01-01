@@ -8,7 +8,7 @@ I'm learning Docker step by step as part of my backend engineering journey. This
 | --- | --- |
 | `docker-config-practice/` | Small Flask web API and its Dockerfile, for practicing ports, environment variables and build arguments |
 | `cache-practice/` | Small script that uses `requests`, for practicing layer caching, `.dockerignore` and multi-stage builds |
-| `django-docker-practice/` | Small Django project with one JSON page, for practicing how to run a web framework in a container |
+| `django-docker-practice/` | Small Django project with one JSON page, for practicing how to run a web framework in a container and connect it to PostgreSQL |
 | `volumes-practice/` | Small script that counts its visits, for practicing volumes and data persistence |
 | `bind-mount-practice/` | Text files shared between my machine and a container, for practicing bind mounts |
 | `app.py` | Python script that prints which mode it's running in |
@@ -104,13 +104,14 @@ The script's Dockerfile also uses `ENTRYPOINT`, which is covered in [exercise 4]
 - **Data inside a container:** it survives stopping and starting the container, but it's lost when the container is deleted.
 - **Named volumes:** Docker keeps them outside the container, so the data stays when the container is deleted. A new container can use the same volume.
 - **Bind mounts:** they share a folder on my machine with the container, so changes on either side show up on the other.
+- **Networks:** containers on the same custom network can reach each other by name. On the default network they need an IP address, which can change.
 - **Finding out why a container disappeared:** with `-d --rm`, a container that crashes is deleted along with its logs. Running it without `-d` shows the error in the terminal.
 - **Container lifecycle:** a container runs for as long as its main process does. The script's container exits when the script finishes, while the web API keeps running until I stop it.
 - **Image size:** on my machine, the `python:3.12` image takes 1.62 GB, while my script's image built on `python:3.12-slim` takes 178 MB. Installing `requests` or Flask brings that to about 200 MB.
 
 ## Exercises
 
-Exercises 1 to 4 use the script in the main folder, which is currently set up for exercise 4. To try an earlier one, uncomment its code in `app.py` and the `Dockerfile`, comment out the current code, and rebuild the image. Exercises 5 to 7 use the web API in `docker-config-practice`, exercises 8 to 10 use `cache-practice`, and exercise 11 uses `django-docker-practice`. Exercises 12 and 13 use `volumes-practice` and `bind-mount-practice`, and exercise 14 only needs the official PostgreSQL image.
+Exercises 1 to 4 use the script in the main folder, which is currently set up for exercise 4. To try an earlier one, uncomment its code in `app.py` and the `Dockerfile`, comment out the current code, and rebuild the image. Exercises 5 to 7 use the web API in `docker-config-practice`, exercises 8 to 10 use `cache-practice`, and exercises 11 and 16 use `django-docker-practice`. Exercises 12 and 13 use `volumes-practice` and `bind-mount-practice`. Exercises 14 and 15 only need official images.
 
 ### 1. Rebuild an image after changing the code
 
@@ -309,7 +310,9 @@ The multi-stage image is about 86% smaller, because it starts from the slim imag
 
 ### 11. Run a Django app in a container
 
-This exercise puts a Django project in a container. Its home page returns a message and the value of `APP_ENV`:
+This exercise puts a Django project in a container. Its home page returns a message and the value of `APP_ENV`.
+
+The project has since moved to PostgreSQL, so the current code needs the setup in [exercise 16](#16-connect-django-to-postgresql-over-a-network). The commands below work with [the first version of the project](https://github.com/zarishnasir123/Docker-Practice/tree/e49163b/django-docker-practice), which didn't need a database server:
 
 ```bash
 docker build -t django-practice-image django-docker-practice
@@ -420,6 +423,75 @@ The new container still had all three rows. Its log shows why: PostgreSQL found 
 
 The `POSTGRES_` settings are only used during that first setup, so changing the password in a later `docker run` doesn't change it in an existing volume.
 
+### 15. Connect containers over a network
+
+First, I started an nginx web server on Docker's default network and looked up its IP address:
+
+```bash
+docker run --rm -d --name network-web nginx:alpine
+docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' network-web
+```
+
+Another container can open the page with that IP address, but not with the name `network-web`. Docker can also give the container a different IP address the next time it starts.
+
+A custom network solves this. I created one and started both containers on it:
+
+```bash
+docker network create backend-network
+docker run --rm -d --name web-server --network backend-network nginx:alpine
+docker run --rm -it --name client --network backend-network alpine sh
+```
+
+Inside the `client` container, the web server's name works as its address:
+
+```bash
+wget -qO- http://web-server:80
+nslookup web-server
+```
+
+| Where the other container runs | By IP address | By name |
+| --- | --- | --- |
+| Default network, same as the web server | Works | Fails with `bad address` |
+| Custom network, same as the web server | Works | Works |
+
+`nslookup` shows that the answer comes from `127.0.0.11`, Docker's built-in DNS server. It turns container names into IP addresses on custom networks.
+
+### 16. Connect Django to PostgreSQL over a network
+
+This exercise combines a custom network, a volume and environment variables. Django runs in one container and PostgreSQL in another. First, the network, the volume and the database:
+
+```bash
+docker network create django-db-network
+docker volume create django-network-db-data
+docker run -d --name practice-db --network django-db-network -e POSTGRES_DB=practice_db -e POSTGRES_USER=django -e POSTGRES_PASSWORD=change-me -v django-network-db-data:/var/lib/postgresql/data postgres:17
+```
+
+Once the database is ready, build and start Django, then create its tables:
+
+```bash
+docker build -t django-network-image django-docker-practice
+docker run --rm -d --name practice-web --network django-db-network -p 127.0.0.1:8087:8000 -e DB_HOST=practice-db -e DB_NAME=practice_db -e DB_USER=django -e DB_PASSWORD=change-me django-network-image
+docker exec practice-web python manage.py migrate
+```
+
+Open <http://localhost:8087> in a browser. The response is:
+
+```json
+{"message": "Live code changes are working", "environment": "development"}
+```
+
+- `DB_HOST=practice-db` is the database container's name. Django can use it because both containers are on `django-db-network`.
+- `settings.py` reads the database settings from environment variables, so the password isn't in the code.
+- Only Django publishes a port. The database can't be reached from my machine's ports, only from containers on its network.
+
+To see code changes without rebuilding, share the project folder with the container by adding this to the `docker run` command for Django:
+
+```bash
+-v "${PWD}/django-docker-practice:/app"
+```
+
+Django's development server then reloads each time a file is saved.
+
 ## Useful commands
 
 | Command | What it does |
@@ -442,6 +514,10 @@ The `POSTGRES_` settings are only used during that first setup, so changing the 
 | `docker volume create <volume>` | Create a named volume |
 | `docker volume ls` | List volumes |
 | `docker volume rm <volume>` | Delete a volume and all its data |
+| `docker network create <network>` | Create a custom network |
+| `docker network ls` | List networks |
+| `docker network inspect <network>` | Show a network's details and the containers on it |
+| `docker run --network <network> <image>` | Start a container on a network |
 | `docker ps` | List running containers |
 | `docker ps -a` | List all containers, including stopped ones |
 | `docker logs <container>` | Show a container's output |
@@ -468,6 +544,7 @@ The `POSTGRES_` settings are only used during that first setup, so changing the 
 - [x] Persist data with volumes
 - [x] Share files with a container using bind mounts
 - [x] Keep a PostgreSQL database in a volume
-- [ ] Connect containers over a Docker network
+- [x] Connect containers over a Docker network
+- [x] Connect Django to PostgreSQL over a Docker network
 - [ ] Run an API and a database together with Docker Compose
 - [ ] Push an image to Docker Hub

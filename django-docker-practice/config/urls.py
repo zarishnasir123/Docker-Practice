@@ -5,7 +5,7 @@ import os
 
 def home(request):
     return JsonResponse({
-        "message": "Django backend is running",
+        "message": "Live code changes are working",
         "environment": os.getenv("APP_ENV", "local")
     })
 
