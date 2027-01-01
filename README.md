@@ -8,6 +8,7 @@ I'm learning Docker step by step as part of my backend engineering journey. This
 | --- | --- |
 | `docker-config-practice/` | Small Flask web API and its Dockerfile, for practicing ports, environment variables and build arguments |
 | `cache-practice/` | Small script that uses `requests`, for practicing layer caching, `.dockerignore` and multi-stage builds |
+| `django-docker-practice/` | Small Django project with one JSON page, for practicing how to run a web framework in a container |
 | `app.py` | Python script that prints which mode it's running in |
 | `Dockerfile` | Instructions for building the script's image |
 | `config/settings.txt` | Sample file for practicing how to copy a folder into an image |
@@ -98,12 +99,13 @@ The script's Dockerfile also uses `ENTRYPOINT`, which is covered in [exercise 4]
 - **Build arguments:** `ARG` sets a default for the build, and `docker build --build-arg` overrides it for one build.
 - **Keeping files out of an image:** files listed in `.dockerignore` are left out of the build, so `COPY . .` can't add them to the image.
 - **Multi-stage builds:** one stage installs what the app needs, and the final image copies only the result. Build tools stay out of the final image.
+- **Finding out why a container disappeared:** with `-d --rm`, a container that crashes is deleted along with its logs. Running it without `-d` shows the error in the terminal.
 - **Container lifecycle:** a container runs for as long as its main process does. The script's container exits when the script finishes, while the web API keeps running until I stop it.
 - **Image size:** on my machine, the `python:3.12` image takes 1.62 GB, while my script's image built on `python:3.12-slim` takes 178 MB. Installing `requests` or Flask brings that to about 200 MB.
 
 ## Exercises
 
-Exercises 1 to 4 use the script in the main folder, which is currently set up for exercise 4. To try an earlier one, uncomment its code in `app.py` and the `Dockerfile`, comment out the current code, and rebuild the image. Exercises 5 to 7 use the web API in `docker-config-practice`, and exercises 8 to 10 use `cache-practice`.
+Exercises 1 to 4 use the script in the main folder, which is currently set up for exercise 4. To try an earlier one, uncomment its code in `app.py` and the `Dockerfile`, comment out the current code, and rebuild the image. Exercises 5 to 7 use the web API in `docker-config-practice`, exercises 8 to 10 use `cache-practice`, and exercise 11 uses `django-docker-practice`.
 
 ### 1. Rebuild an image after changing the code
 
@@ -300,6 +302,38 @@ The multi-stage image is about 86% smaller, because it starts from the slim imag
 
 `requests` doesn't need a compiler, so a single stage on `python:3.12-slim` is just as small here: the image from exercise 8 is 198 MB. Multi-stage builds help most when a package needs tools like `gcc` to install.
 
+### 11. Run a Django app in a container
+
+This exercise puts a Django project in a container. Its home page returns a message and the value of `APP_ENV`:
+
+```bash
+docker build -t django-practice-image django-docker-practice
+docker run -d --rm --name django-practice -p 127.0.0.1:8085:8000 django-practice-image
+```
+
+Open <http://localhost:8085> in a browser. The response is:
+
+```json
+{"message": "Django backend is running", "environment": "development"}
+```
+
+The Dockerfile starts the app with this command:
+
+```dockerfile
+CMD ["python", "manage.py", "runserver", "0.0.0.0:8000"]
+```
+
+By default, `runserver` only accepts connections from inside the container. `0.0.0.0` lets it accept connections from outside, so the published port works.
+
+It took a few tries to get the page to load:
+
+| What I saw | Cause | Fix |
+| --- | --- | --- |
+| The browser refused to connect, and `docker ps` didn't list the container | `requirements.txt` was empty, so Django wasn't installed and the container crashed on start | Added `Django==5.2.20` to the file and rebuilt the image |
+| The same error after fixing the file | The rebuild had failed with a Docker connection error, so `docker run` used the old image | Built again and checked that the build finished before running it |
+
+This setup uses Django's development server and default settings, which are fine for practice but not for production.
+
 ## Useful commands
 
 | Command | What it does |
@@ -337,6 +371,7 @@ The multi-stage image is about 86% smaller, because it starts from the slim imag
 - [x] Install dependencies from `requirements.txt` and speed up builds with layer caching
 - [x] Keep files out of an image with `.dockerignore`
 - [x] Compare single-stage and multi-stage builds
+- [x] Run a Django app in a container
 - [ ] Persist data with volumes
 - [ ] Connect containers over a Docker network
 - [ ] Run an API and a database together with Docker Compose
