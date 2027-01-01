@@ -16,6 +16,8 @@ I'm learning Docker step by step as part of my backend engineering journey. This
 | `security-practice/` | Small script that prints its user ID, for practicing how to run a container without root |
 | `secrets-practice/` | Small script that reads a password from a file, for practicing Compose secrets |
 | `production-practice/` | Small Flask app set up with production best practices |
+| `CI-Practice/` | Small Python function and its test, for practicing continuous integration (CI) |
+| `.github/workflows/ci.yaml` | GitHub Actions workflow that runs the test on every push |
 | `app.py` | Python script that prints which mode it's running in |
 | `Dockerfile` | Instructions for building the script's image |
 | `config/settings.txt` | Sample file for practicing how to copy a folder into an image |
@@ -117,13 +119,14 @@ The script's Dockerfile also uses `ENTRYPOINT`, which is covered in [exercise 4]
 - **Running without root:** containers run as root unless the image sets another user. With `USER` in the Dockerfile, the app gets fewer permissions inside the container.
 - **Secrets:** Compose can give a container a password as a file in `/run/secrets`, so it isn't in the code, the image or the environment variables.
 - **Running in production:** the app needs a production server, a health check, a restart policy and a memory limit, as well as a small image and a user that isn't root.
+- **Continuous integration:** GitHub Actions can run my tests on a fresh Linux machine after every push, so I find out quickly when a change breaks something.
 - **Finding out why a container disappeared:** with `-d --rm`, a container that crashes is deleted along with its logs. Running it without `-d` shows the error in the terminal.
 - **Container lifecycle:** a container runs for as long as its main process does. The script's container exits when the script finishes, while the web API keeps running until I stop it.
 - **Image size:** on my machine, the `python:3.12` image takes 1.62 GB, while my script's image built on `python:3.12-slim` takes 178 MB. Installing `requests` or Flask brings that to about 200 MB.
 
 ## Exercises
 
-Exercises 1 to 4 use the script in the main folder, which is currently set up for exercise 4. To try an earlier one, uncomment its code in `app.py` and the `Dockerfile`, comment out the current code, and rebuild the image. Exercises 5 to 7 use the web API in `docker-config-practice`, exercises 8 to 10 use `cache-practice`, and exercises 11, 16 and 18 use `django-docker-practice`. Exercises 12 and 13 use `volumes-practice` and `bind-mount-practice`. Exercises 14 and 15 only need official images. Exercises 17, 19 and 20 use `compose-practice`, `tag-practice` and `security-practice`. Exercises 21 and 22 use `secrets-practice` and `production-practice`.
+Exercises 1 to 4 use the script in the main folder, which is currently set up for exercise 4. To try an earlier one, uncomment its code in `app.py` and the `Dockerfile`, comment out the current code, and rebuild the image. Exercises 5 to 7 use the web API in `docker-config-practice`, exercises 8 to 10 use `cache-practice`, and exercises 11, 16 and 18 use `django-docker-practice`. Exercises 12 and 13 use `volumes-practice` and `bind-mount-practice`. Exercises 14 and 15 only need official images. Exercises 17, 19 and 20 use `compose-practice`, `tag-practice` and `security-practice`. Exercises 21 and 22 use `secrets-practice` and `production-practice`. Exercise 23 uses `CI-Practice` and runs on GitHub.
 
 ### 1. Rebuild an image after changing the code
 
@@ -697,6 +700,35 @@ Docker starts the app again, so the page still opens and the "Up" time starts ov
 - The restart policy reacts when the app stops. An app that still runs but fails its health check is only marked `unhealthy`, and Docker doesn't restart it.
 - The container also starts again with Docker Desktop, until `docker compose down` removes it.
 
+### 23. Run tests automatically with GitHub Actions
+
+Continuous integration (CI) means that every change is tested automatically. `CI-Practice` has a small `add` function and a unit test for it. The workflow in [`.github/workflows/ci.yaml`](.github/workflows/ci.yaml) runs that test on every push:
+
+| Step | What it does |
+| --- | --- |
+| `actions/checkout` | Downloads the code from the repository |
+| `actions/setup-python` | Installs Python 3.12 |
+| `python -m unittest -v` | Runs the tests in `CI-Practice` |
+
+If a test fails, the command returns an error and GitHub marks the push with a red cross. A green tick means everything passed. The results are in the [Actions tab](https://github.com/zarishnasir123/Docker-Practice/actions).
+
+To run the same test in a container, without installing Python:
+
+```bash
+docker run --rm -v "${PWD}/CI-Practice:/app" -w /app python:3.12-slim python -m unittest -v
+```
+
+The output includes:
+
+```text
+test_add (test_app.TestApplication.test_add) ... ok
+```
+
+My first version of the workflow had two mistakes:
+
+- The file was in `CI-Practice/.github/workflows`. GitHub only reads workflows from `.github/workflows` in the main folder, so it would never have run.
+- The test step would have started in the main folder, where there are no tests. `working-directory: CI-Practice` makes it run in the right place.
+
 ## Useful commands
 
 | Command | What it does |
@@ -714,6 +746,7 @@ Docker starts the app again, so the page still opens and the "Up" time starts ov
 | `docker run -e APP_ENV=testing <image>` | Set an environment variable in the container |
 | `docker run -v <volume>:<container folder> <image>` | Store a container folder in a named volume |
 | `docker run -v "${PWD}/<folder>:<container folder>" <image>` | Share a folder on my machine with the container |
+| `docker run -w <container folder> <image>` | Start a container in a different working folder |
 | `docker start -a <container>` | Start a stopped container again and show its output |
 | `docker exec -it <container> <command>` | Run a command inside a running container |
 | `docker volume create <volume>` | Create a named volume |
@@ -771,4 +804,5 @@ Docker starts the app again, so the page still opens and the "Up" time starts ov
 - [x] Run a container without root
 - [x] Keep a password in a Compose secret
 - [x] Set up an app with production best practices
+- [x] Run tests automatically with GitHub Actions
 - [ ] Run an API and a database together with Docker Compose
