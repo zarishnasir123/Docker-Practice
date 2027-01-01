@@ -540,17 +540,24 @@ docker compose down
 
 The volume stays, so the database keeps its data. `docker compose down -v` deletes the volume too.
 
-### 18. Add a background worker with Docker Compose
+### 18. Run Django, PostgreSQL and a worker with Docker Compose
 
 Backend projects often run a second process next to the web app, for example to send emails. The [Compose file in `django-docker-practice`](django-docker-practice/compose.yaml) has three services: `web`, `worker` and `db`. The worker only prints a message every five seconds, so I can focus on how the services work together.
 
 ```bash
 cd django-docker-practice
 docker compose up -d --build
+docker compose exec web python manage.py migrate
 docker compose logs worker
 ```
 
-The log shows the worker running:
+Open <http://localhost:8088> in a browser. The response is:
+
+```json
+{"message": "Live code changes are working", "environment": "local"}
+```
+
+The log shows that the worker is running too:
 
 ```text
 worker-1  | Background worker is processing...
@@ -559,9 +566,9 @@ worker-1  | Background worker is processing...
 
 - `web` and `worker` are built from the same Dockerfile. `command` in the Compose file replaces the Dockerfile's `CMD`, so the worker runs `worker.py` instead of the Django server.
 - The `db` service has a health check that runs `pg_isready` every five seconds.
-- `depends_on` with `condition: service_healthy` makes the worker wait until that check passes.
+- `depends_on` with `condition: service_healthy` makes `web` and `worker` wait until that check passes.
 
-**Still to do:** only `worker` has the database settings, so Django can't connect to the database and its page on port 8088 doesn't load yet. `web` needs the same `environment` and `depends_on` sections.
+At first, only `worker` had the database settings, so Django couldn't connect to the database and its page didn't load. Settings under one service don't apply to the others, so `web` needs its own `environment` and `depends_on` sections.
 
 The password in both Compose files is only for practice on my machine. In a real project it belongs in a file that isn't committed, as in [exercise 21](#21-keep-a-password-in-a-secret-file).
 
@@ -805,4 +812,4 @@ My first version of the workflow had two mistakes:
 - [x] Keep a password in a Compose secret
 - [x] Set up an app with production best practices
 - [x] Run tests automatically with GitHub Actions
-- [ ] Run an API and a database together with Docker Compose
+- [x] Run an API and a database together with Docker Compose

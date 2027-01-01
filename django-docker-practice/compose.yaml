@@ -4,6 +4,17 @@ services:
     ports:
       - "127.0.0.1:8088:8000"
 
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      DB_NAME: practice_db
+      DB_USER: django
+      DB_PASSWORD: practice123
+
+    depends_on:
+      db:
+        condition: service_healthy
+
   worker:
     build: .
     command: ["python", "worker.py"]
