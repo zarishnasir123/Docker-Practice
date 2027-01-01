@@ -9,6 +9,8 @@ I'm learning Docker step by step as part of my backend engineering journey. This
 | `docker-config-practice/` | Small Flask web API and its Dockerfile, for practicing ports, environment variables and build arguments |
 | `cache-practice/` | Small script that uses `requests`, for practicing layer caching, `.dockerignore` and multi-stage builds |
 | `django-docker-practice/` | Small Django project with one JSON page, for practicing how to run a web framework in a container |
+| `volumes-practice/` | Small script that counts its visits, for practicing volumes and data persistence |
+| `bind-mount-practice/` | Text files shared between my machine and a container, for practicing bind mounts |
 | `app.py` | Python script that prints which mode it's running in |
 | `Dockerfile` | Instructions for building the script's image |
 | `config/settings.txt` | Sample file for practicing how to copy a folder into an image |
@@ -99,13 +101,16 @@ The script's Dockerfile also uses `ENTRYPOINT`, which is covered in [exercise 4]
 - **Build arguments:** `ARG` sets a default for the build, and `docker build --build-arg` overrides it for one build.
 - **Keeping files out of an image:** files listed in `.dockerignore` are left out of the build, so `COPY . .` can't add them to the image.
 - **Multi-stage builds:** one stage installs what the app needs, and the final image copies only the result. Build tools stay out of the final image.
+- **Data inside a container:** it survives stopping and starting the container, but it's lost when the container is deleted.
+- **Named volumes:** Docker keeps them outside the container, so the data stays when the container is deleted. A new container can use the same volume.
+- **Bind mounts:** they share a folder on my machine with the container, so changes on either side show up on the other.
 - **Finding out why a container disappeared:** with `-d --rm`, a container that crashes is deleted along with its logs. Running it without `-d` shows the error in the terminal.
 - **Container lifecycle:** a container runs for as long as its main process does. The script's container exits when the script finishes, while the web API keeps running until I stop it.
 - **Image size:** on my machine, the `python:3.12` image takes 1.62 GB, while my script's image built on `python:3.12-slim` takes 178 MB. Installing `requests` or Flask brings that to about 200 MB.
 
 ## Exercises
 
-Exercises 1 to 4 use the script in the main folder, which is currently set up for exercise 4. To try an earlier one, uncomment its code in `app.py` and the `Dockerfile`, comment out the current code, and rebuild the image. Exercises 5 to 7 use the web API in `docker-config-practice`, exercises 8 to 10 use `cache-practice`, and exercise 11 uses `django-docker-practice`.
+Exercises 1 to 4 use the script in the main folder, which is currently set up for exercise 4. To try an earlier one, uncomment its code in `app.py` and the `Dockerfile`, comment out the current code, and rebuild the image. Exercises 5 to 7 use the web API in `docker-config-practice`, exercises 8 to 10 use `cache-practice`, and exercise 11 uses `django-docker-practice`. Exercises 12 and 13 use `volumes-practice` and `bind-mount-practice`, and exercise 14 only needs the official PostgreSQL image.
 
 ### 1. Rebuild an image after changing the code
 
@@ -334,6 +339,87 @@ It took a few tries to get the page to load:
 
 This setup uses Django's development server and default settings, which are fine for practice but not for production.
 
+### 12. Keep data with a named volume
+
+The script in `volumes-practice` adds a line to `data/visits.txt` each time it runs, then prints the total. First, without a volume:
+
+```bash
+docker build -t volume-demo volumes-practice
+docker run --name no-volume volume-demo
+docker start -a no-volume
+docker rm no-volume
+docker run --rm volume-demo
+```
+
+Then with a named volume, using a new container each time:
+
+```bash
+docker volume create visits-data
+docker run --rm -v visits-data:/app/data volume-demo
+docker run --rm -v visits-data:/app/data volume-demo
+```
+
+| What I did | Total visits |
+| --- | --- |
+| No volume, first run | 1 |
+| No volume, same container started again | 2 |
+| No volume, container deleted and a new one started | 1, because the data was lost |
+| Named volume, first container | 1 |
+| Named volume, second container | 2, because the data was kept |
+
+### 13. Share files with a bind mount
+
+A bind mount connects a folder on my machine to a folder in the container. This command opens a shell in a small Linux container with `bind-mount-practice` available at `/data`:
+
+```bash
+docker run --rm -it -v "${PWD}/bind-mount-practice:/data" alpine sh
+```
+
+Inside the container, I can read a file from my machine and create a new one:
+
+```bash
+cat /data/message.txt
+echo "Created inside Docker" > /data/docker-file.txt
+```
+
+`docker-file.txt` then appears in the folder on my machine and stays there after the container is deleted. Edits to `message.txt` on my machine also show up in the container straight away.
+
+| | Named volume | Bind mount |
+| --- | --- | --- |
+| Where the data is | Managed by Docker | A folder I choose |
+| Example | `-v visits-data:/app/data` | `-v "${PWD}/bind-mount-practice:/data"` |
+| Good for | Databases and app data | Editing code during development |
+
+### 14. Keep a PostgreSQL database in a volume
+
+This exercise uses a volume for a real database. I started PostgreSQL with its data folder in a named volume:
+
+```bash
+docker volume create postgres-practice-data
+docker run -d --name postgres-practice -e POSTGRES_USER=student -e POSTGRES_PASSWORD=change-me -e POSTGRES_DB=school -v postgres-practice-data:/var/lib/postgresql/data postgres:17
+docker exec -it postgres-practice psql -U student -d school
+```
+
+In `psql`, I created a table and added three students. For example:
+
+```sql
+CREATE TABLE students (id SERIAL PRIMARY KEY, name VARCHAR(100), course VARCHAR(100));
+INSERT INTO students (name, course) VALUES ('Student 1', 'Docker'), ('Student 2', 'Python'), ('Student 3', 'Backend Engineering');
+```
+
+Then I deleted the container and started a new one with the same volume:
+
+```bash
+docker stop postgres-practice
+docker rm postgres-practice
+docker run -d --name postgres-practice-v2 -e POSTGRES_USER=student -e POSTGRES_PASSWORD=change-me -e POSTGRES_DB=school -v postgres-practice-data:/var/lib/postgresql/data postgres:17
+docker exec postgres-practice-v2 psql -U student -d school -c "SELECT COUNT(*) FROM students;"
+```
+
+The new container still had all three rows. Its log shows why: PostgreSQL found the existing database in the volume and skipped its first-time setup.
+
+The `POSTGRES_` settings are only used during that first setup, so changing the password in a later `docker run` doesn't change it in an existing volume.
+
 ## Useful commands
 
 | Command | What it does |
@@ -349,6 +435,13 @@ This setup uses Django's development server and default settings, which are fine
 | `docker run -d <image>` | Run a container in the background |
 | `docker run -p 8080:8000 <image>` | Connect port 8080 on my machine to port 8000 in the container |
 | `docker run -e APP_ENV=testing <image>` | Set an environment variable in the container |
+| `docker run -v <volume>:<container folder> <image>` | Store a container folder in a named volume |
+| `docker run -v "${PWD}/<folder>:<container folder>" <image>` | Share a folder on my machine with the container |
+| `docker start -a <container>` | Start a stopped container again and show its output |
+| `docker exec -it <container> <command>` | Run a command inside a running container |
+| `docker volume create <volume>` | Create a named volume |
+| `docker volume ls` | List volumes |
+| `docker volume rm <volume>` | Delete a volume and all its data |
 | `docker ps` | List running containers |
 | `docker ps -a` | List all containers, including stopped ones |
 | `docker logs <container>` | Show a container's output |
@@ -372,7 +465,9 @@ This setup uses Django's development server and default settings, which are fine
 - [x] Keep files out of an image with `.dockerignore`
 - [x] Compare single-stage and multi-stage builds
 - [x] Run a Django app in a container
-- [ ] Persist data with volumes
+- [x] Persist data with volumes
+- [x] Share files with a container using bind mounts
+- [x] Keep a PostgreSQL database in a volume
 - [ ] Connect containers over a Docker network
 - [ ] Run an API and a database together with Docker Compose
 - [ ] Push an image to Docker Hub
