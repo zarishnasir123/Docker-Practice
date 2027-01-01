@@ -267,6 +267,8 @@ This would also copy `notes.txt`, a sample file that stands in for personal note
 | Without `.dockerignore` | Yes |
 | With `notes.txt` listed in `.dockerignore` | No |
 
+I also listed `Dockerfile*` and `.dockerignore`, because the app doesn't need those files to run. Now only `app.py` and `requirements.txt` are copied into the image.
+
 ### 10. Compare single-stage and multi-stage builds
 
 Two Dockerfiles run the same script but build the image differently:
