@@ -17,6 +17,7 @@ I'm learning Docker step by step as part of my backend engineering journey. This
 | `secrets-practice/` | Small script that reads a password from a file, for practicing Compose secrets |
 | `production-practice/` | Small Flask app set up with production best practices |
 | `CI-Practice/` | Small Python function, its test and a Dockerfile, for practicing continuous integration (CI) |
+| `deployment-practice/` | One web page served by nginx, for practicing how to update an app and roll it back |
 | `.github/workflows/ci.yaml` | GitHub Actions workflow that runs the test, then builds the image and pushes it to Docker Hub |
 | `app.py` | Python script that prints which mode it's running in |
 | `Dockerfile` | Instructions for building the script's image |
@@ -122,13 +123,14 @@ The script's Dockerfile also uses `ENTRYPOINT`, which is covered in [exercise 4]
 - **Continuous integration:** GitHub Actions can run my tests on a fresh Linux machine after every push, so I find out quickly when a change breaks something.
 - **Publishing images automatically:** the same workflow can build an image and push it to Docker Hub after the tests pass. If a test fails, the later steps don't run, so a broken version isn't published.
 - **GitHub secrets:** a workflow can use a password or token saved in the repository's settings, so it never has to be in the code.
+- **Updates and rollbacks:** when every version has its own image tag, updating an app means starting the new tag, and rolling back means starting the old one again. Nothing has to be rebuilt.
 - **Finding out why a container disappeared:** with `-d --rm`, a container that crashes is deleted along with its logs. Running it without `-d` shows the error in the terminal.
 - **Container lifecycle:** a container runs for as long as its main process does. The script's container exits when the script finishes, while the web API keeps running until I stop it.
 - **Image size:** on my machine, the `python:3.12` image takes 1.62 GB, while my script's image built on `python:3.12-slim` takes 178 MB. Installing `requests` or Flask brings that to about 200 MB.
 
 ## Exercises
 
-Exercises 1 to 4 use the script in the main folder, which is currently set up for exercise 4. To try an earlier one, uncomment its code in `app.py` and the `Dockerfile`, comment out the current code, and rebuild the image. Exercises 5 to 7 use the web API in `docker-config-practice`, exercises 8 to 10 use `cache-practice`, and exercises 11, 16 and 18 use `django-docker-practice`. Exercises 12 and 13 use `volumes-practice` and `bind-mount-practice`. Exercises 14 and 15 only need official images. Exercises 17, 19 and 20 use `compose-practice`, `tag-practice` and `security-practice`. Exercises 21 and 22 use `secrets-practice` and `production-practice`. Exercises 23 and 24 use `CI-Practice` and run on GitHub.
+Exercises 1 to 4 use the script in the main folder, which is currently set up for exercise 4. To try an earlier one, uncomment its code in `app.py` and the `Dockerfile`, comment out the current code, and rebuild the image. Exercises 5 to 7 use the web API in `docker-config-practice`, exercises 8 to 10 use `cache-practice`, and exercises 11, 16 and 18 use `django-docker-practice`. Exercises 12 and 13 use `volumes-practice` and `bind-mount-practice`. Exercises 14 and 15 only need official images. Exercises 17, 19 and 20 use `compose-practice`, `tag-practice` and `security-practice`. Exercises 21 and 22 use `secrets-practice` and `production-practice`. Exercises 23 and 24 use `CI-Practice` and run on GitHub. Exercise 25 uses `deployment-practice`.
 
 ### 1. Rebuild an image after changing the code
 
@@ -773,6 +775,54 @@ It prints the result of `add(2, 3)`:
 - The steps run in order, and a failed step stops the rest. If the test fails, no image is built or pushed.
 - The workflow publishes the image, but it doesn't update a server that runs it.
 
+### 25. Update an app and roll it back
+
+This exercise simulates a deployment on my own machine. The Compose file in `deployment-practice` doesn't name a fixed version. It reads the tag from a variable:
+
+```yaml
+image: "deploy-demo:${APP_VERSION}"
+```
+
+Git ignores `.env` files, so first create one in `deployment-practice` with this line:
+
+```text
+APP_VERSION=1.0
+```
+
+Build version 1.0:
+
+```bash
+cd deployment-practice
+docker build -t deploy-demo:1.0 .
+```
+
+Then change `index.html` to version 2.0:
+
+```html
+<h1>Application Version 2.0</h1>
+<p>New application release</p>
+```
+
+Build it with a new tag, and start the app:
+
+```bash
+docker build -t deploy-demo:2.0 .
+docker compose up -d
+```
+
+To change the version, edit `APP_VERSION` in `.env` and run `docker compose up -d` again. Refresh <http://localhost:8095> after each step:
+
+| Step | `APP_VERSION` | Page shows |
+| --- | --- | --- |
+| Deploy the first version | `1.0` | `Application Version 1.0` |
+| Update | `2.0` | `Application Version 2.0` |
+| Roll back | `1.0` | `Application Version 1.0` |
+
+- The first step shows version 1.0 even though `index.html` already says 2.0, because the container uses the file inside the image.
+- Compose sees that the image has changed, removes the old container and creates a new one. The page can be unavailable for a moment while that happens.
+- The same idea works with the images from exercise 24, because each one is tagged with its commit ID.
+- This only rolls back the app. If the new version has changed the database structure, the old version might not work with it, so a real deployment also needs database backups.
+
 ## Useful commands
 
 | Command | What it does |
@@ -851,3 +901,4 @@ It prints the result of `add(2, 3)`:
 - [x] Run tests automatically with GitHub Actions
 - [x] Build an image and push it to Docker Hub with GitHub Actions
 - [x] Run an API and a database together with Docker Compose
+- [ ] Update an app to a new version and roll it back

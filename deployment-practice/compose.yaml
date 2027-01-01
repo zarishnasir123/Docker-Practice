@@ -1,0 +1,5 @@
+services:
+  web:
+    image: "deploy-demo:${APP_VERSION}"
+    ports:
+      - "127.0.0.1:8095:80"
