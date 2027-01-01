@@ -2,61 +2,112 @@
 
 I'm learning Docker step by step as part of my backend engineering journey. This repository holds the code I practice with and tracks what I've covered so far.
 
-## Current project: my first custom image
+## What's in this repo
 
-A small Python script packaged into a Docker image. The app only prints a few lines, so the focus stays on Docker: writing a Dockerfile, building an image, and running it as a container.
-
-| File | Purpose |
+| Path | Purpose |
 | --- | --- |
-| `app.py` | Python script that prints a welcome message |
-| `Dockerfile` | Instructions for building the image |
+| `docker-config-practice/` | Small Flask web API and its Dockerfile, for practicing ports, environment variables and build arguments |
+| `cache-practice/` | Small script that uses `requests`, for practicing layer caching, `.dockerignore` and multi-stage builds |
+| `app.py` | Python script that prints which mode it's running in |
+| `Dockerfile` | Instructions for building the script's image |
+| `config/settings.txt` | Sample file for practicing how to copy a folder into an image |
+| `images/` | Screenshots used in this README |
+
+The apps stay small on purpose, so the focus is on Docker. Code from earlier exercises is kept as comments in the files.
 
 ## Run it
 
-You need [Docker](https://docs.docker.com/get-docker/) installed and running. Python isn't required, because it comes with the image.
+You need [Docker](https://docs.docker.com/get-docker/) installed and running. Python isn't required, because it comes with the images.
 
 ```bash
 git clone https://github.com/zarishnasir123/Docker-Practice.git
 cd Docker-Practice
-docker build -t my-python-app .
-docker run --rm my-python-app
 ```
 
-Expected output:
+### Web API
+
+```bash
+docker build -t config-demo docker-config-practice
+docker run -d --rm --name config-app -p 127.0.0.1:8080:8000 -e APP_ENV=testing config-demo
+```
+
+Open <http://localhost:8080> in a browser. The response is:
+
+```json
+{"environment":"testing","message":"Backend running"}
+```
+
+Stop it when you're done:
+
+```bash
+docker stop config-app
+```
+
+### Script
+
+```bash
+docker build -t entrypoint-demo .
+docker run --rm entrypoint-demo
+docker run --rm entrypoint-demo production
+```
+
+Expected output from the two runs:
 
 ```text
-Hello from my custom Docker image!
-Welcome, Backend Engineer
-Updated application version
+Application running in development mode
+Application running in production mode
 ```
 
 ## How the Dockerfile works
 
+This is the Dockerfile for the web API:
+
 ```dockerfile
-FROM python:3.12-slim
+ARG PYTHON_VERSION=3.12
+FROM python:${PYTHON_VERSION}-slim
 WORKDIR /app
+RUN pip install flask
 COPY app.py .
+ENV APP_ENV=development
+EXPOSE 8000
 CMD ["python", "app.py"]
 ```
 
 | Instruction | What it does |
 | --- | --- |
-| `FROM python:3.12-slim` | Starts from an official Python image with a smaller footprint than the full `python:3.12` |
+| `ARG PYTHON_VERSION=3.12` | Sets the default Python version for the build, which `docker build --build-arg` can override |
+| `FROM python:${PYTHON_VERSION}-slim` | Starts from the official slim Python image for that version, which is smaller than the full one |
 | `WORKDIR /app` | Sets the working directory inside the image, creating it if needed |
-| `COPY app.py .` | Copies the script from my machine into `/app` |
+| `RUN pip install flask` | Installs Flask while the image is being built |
+| `COPY app.py .` | Copies the code from my machine into `/app` |
+| `ENV APP_ENV=development` | Sets a default environment variable, which `docker run -e` can override |
+| `EXPOSE 8000` | Documents the port the app listens on, without publishing it |
 | `CMD ["python", "app.py"]` | Sets the default command that runs when a container starts |
+
+The script's Dockerfile also uses `ENTRYPOINT`, which is covered in [exercise 4](#4-use-entrypoint-with-cmd).
 
 ## What I've learned
 
 - **Images and containers:** an image is the packaged template, and a container is a running instance of it. One image can start many containers.
 - **Rebuilding after changes:** the code is copied in at build time, so editing `app.py` has no effect until I run `docker build` again.
-- **Layer caching:** when only `app.py` changes, Docker reuses the earlier layers and rebuilds from the `COPY` step onward.
-- **Container lifecycle:** a container stops when its main process ends. This one exits as soon as the script finishes.
-- **Base image size:** on my machine, `python:3.12` takes 1.62 GB, while my whole app image built on `python:3.12-slim` takes 178 MB.
+- **Layer caching:** when only `app.py` changes, Docker reuses the earlier layers and rebuilds from the `COPY` step onward. Installing packages before that step means a code change doesn't reinstall them.
+- **Build time and start time:** `RUN` executes while the image is being built, and the result is saved in the image. `CMD` and `ENTRYPOINT` set what runs when a container starts.
+- **Defaults and arguments:** anything after the image name in `docker run` replaces `CMD`, while `ENTRYPOINT` stays the same.
+- **Ports:** `EXPOSE` documents the port an app uses, and `-p` is what publishes it to my machine.
+- **Environment variables:** `ENV` sets a default inside the image, and `docker run -e` overrides it for one container without a rebuild.
+- **Build arguments:** `ARG` sets a default for the build, and `docker build --build-arg` overrides it for one build.
+- **Keeping files out of an image:** files listed in `.dockerignore` are left out of the build, so `COPY . .` can't add them to the image.
+- **Multi-stage builds:** one stage installs what the app needs, and the final image copies only the result. Build tools stay out of the final image.
+- **Container lifecycle:** a container runs for as long as its main process does. The script's container exits when the script finishes, while the web API keeps running until I stop it.
+- **Image size:** on my machine, the `python:3.12` image takes 1.62 GB, while my script's image built on `python:3.12-slim` takes 178 MB. Installing `requests` or Flask brings that to about 200 MB.
 
-### Seeing a rebuild in action
+## Exercises
 
-I started three containers from `my-python-app` and rebuilt the image before starting the last one:
+Exercises 1 to 4 use the script in the main folder, which is currently set up for exercise 4. To try an earlier one, uncomment its code in `app.py` and the `Dockerfile`, comment out the current code, and rebuild the image. Exercises 5 to 7 use the web API in `docker-config-practice`, and exercises 8 to 10 use `cache-practice`.
+
+### 1. Rebuild an image after changing the code
+
+My first image, `my-python-app`, copied in `app.py` and ran it with `CMD ["python", "app.py"]`. I started three containers from it. Before the last one, I added a line to the script and rebuilt the image:
 
 | Container | Started | Printed `Updated application version` |
 | --- | --- | --- |
@@ -65,21 +116,209 @@ I started three containers from `my-python-app` and rebuilt the image before sta
 | `determined_lederberg` | After the rebuild | Yes |
 
 - Each `docker run` creates a new container, so I ended up with three.
-- Rebuilding points the `my-python-app` tag at a new image. Existing containers keep the image they were created from, so the first two still have the old code.
+- Rebuilding points the `my-python-app` tag at a new image. Existing containers keep the image they were created from, so the first two still had the old code.
 - I named `first-custom-app` myself. Docker generated the other two names.
+
+Here they are in Docker Desktop. The Image column shows `my-python-app` for all three, even though the first two use the older build:
+
+![Docker Desktop listing three stopped containers created from my-python-app: first-custom-app, awesome_burnell and determined_lederberg](images/docker-desktop-containers.png)
+
+### 2. Copy a folder into an image
+
+I added one line to the Dockerfile to include my `config` folder:
+
+```dockerfile
+COPY config/ ./config/
+```
+
+`COPY` copies what's inside a folder, not the folder itself, so the destination has to include the folder name. Listing the files in the image shows the result:
+
+```text
+$ docker run --rm my-python-app ls -R .
+.:
+app.py
+config
+
+./config:
+settings.txt
+```
+
+The file is only copied in for now. The script doesn't read it.
+
+### 3. Install a package with `RUN`
+
+```dockerfile
+RUN pip install requests
+COPY app.py .
+CMD ["python", "app.py"]
+```
+
+`requests` is installed during the build, so every container from this image already has it. For this exercise, the script imported the package and printed a status code:
+
+```text
+$ docker run --rm run-cmd-demo
+Application started
+Status code: 200
+```
+
+The script sets the status code itself, so it doesn't send a real web request.
+
+### 4. Use `ENTRYPOINT` with `CMD`
+
+```dockerfile
+ENTRYPOINT ["python", "app.py"]
+CMD ["development"]
+```
+
+`ENTRYPOINT` sets the command that runs when a container starts, and `CMD` gives it a default argument. This changes what happens when I add a word after the image name:
+
+| Dockerfile | `docker run <image>` | `docker run <image> production` |
+| --- | --- | --- |
+| `CMD ["python", "app.py"]` | Runs `python app.py` | Fails, because Docker looks for a program called `production` |
+| `ENTRYPOINT ["python", "app.py"]` and `CMD ["development"]` | Runs `python app.py development` | Runs `python app.py production` |
+
+### 5. Run a web API and publish its port
+
+Here I moved from a script to a small Flask API with one route. It listens on port 8000 inside the container, and `-p` makes it available on my machine:
+
+```bash
+docker run -d --rm --name config-app -p 127.0.0.1:8080:8000 config-demo
+```
+
+- `-d` runs the container in the background, because a web API keeps running until it's stopped.
+- `8080:8000` connects port 8080 on my machine to port 8000 in the container.
+- `127.0.0.1` means only my own machine can reach it.
+- `EXPOSE 8000` in the Dockerfile only documents the port. Without `-p`, Docker doesn't publish it.
+- The app listens on `0.0.0.0`, so it accepts connections from outside its container.
+
+Docker Desktop shows the difference from the earlier exercises. The web API is still running, while the script's container exited when it finished:
+
+![Docker Desktop showing config-app running from the config-demo image with port 8080 connected to 8000, next to the stopped first-custom-app container](images/docker-desktop-config-app.png)
+
+The API uses Flask's built-in development server, which is fine for practice but not for production.
+
+### 6. Change settings with environment variables
+
+The API includes the value of `APP_ENV` in its response. The Dockerfile sets a default, and `-e` overrides it when the container starts:
+
+| How the container starts | `environment` in the response |
+| --- | --- |
+| Without `-e` | `development`, the default from the Dockerfile |
+| With `-e APP_ENV=testing` | `testing` |
+
+Both containers use the same image, so changing the setting doesn't need a rebuild.
+
+### 7. Choose the Python version with a build argument
+
+I replaced the fixed Python version in the Dockerfile with a build argument:
+
+```dockerfile
+ARG PYTHON_VERSION=3.12
+FROM python:${PYTHON_VERSION}-slim
+```
+
+Then I built a second image with a newer version, without editing the Dockerfile again:
+
+```bash
+docker build --build-arg PYTHON_VERSION=3.13 -t config-demo-v2 docker-config-practice
+```
+
+Running `python --version` in each image shows the difference:
+
+| How the image is built | Python version |
+| --- | --- |
+| Without `--build-arg` | `3.12.16`, from the default in the Dockerfile |
+| With `--build-arg PYTHON_VERSION=3.13` | `3.13.18` |
+
+- `ARG` is only used during the build, so a different Python version needs a new image. `APP_ENV` in exercise 6 is read when the container runs, so it didn't need one.
+- An image has to be built before `docker run` can use it. If it isn't on my machine, Docker looks on Docker Hub, and if it isn't there either, the run fails with `pull access denied`.
+
+### 8. Speed up builds with layer caching
+
+The script in `cache-practice` needs the `requests` package, which is listed in `requirements.txt`. The Dockerfile installs it before copying the code:
+
+```dockerfile
+COPY requirements.txt .
+RUN pip install -r requirements.txt
+COPY app.py .
+```
+
+Docker reuses a step from its cache until something that step depends on changes. I built the image, edited `app.py`, and built it again:
+
+| Build | Install step | Total time |
+| --- | --- | --- |
+| First build | Ran, taking 15.2 seconds | 24.5 seconds |
+| After editing `app.py` | Reused from the cache | 3.8 seconds |
+
+If the code were copied before the install step, every code change would install the packages again.
+
+### 9. Keep files out of an image with `.dockerignore`
+
+Next, I changed the last step to copy the whole folder:
+
+```dockerfile
+COPY . .
+```
+
+This would also copy `notes.txt`, a sample file that stands in for personal notes. Adding it to `.dockerignore` keeps it out:
+
+| Build | Is `notes.txt` in the image? |
+| --- | --- |
+| Without `.dockerignore` | Yes |
+| With `notes.txt` listed in `.dockerignore` | No |
+
+### 10. Compare single-stage and multi-stage builds
+
+Two Dockerfiles run the same script but build the image differently:
+
+- `Dockerfile.single` installs `requests` in the full `python:3.12-bookworm` image and keeps everything in it.
+- `Dockerfile.multi` installs `requests` in the full image first, then starts a new image from `python:3.12-slim-bookworm` and copies in only the installed packages.
+
+This line in `Dockerfile.multi` copies the packages from the first stage, which is named `builder`:
+
+```dockerfile
+COPY --from=builder /opt/venv /opt/venv
+```
+
+To build both, `-f` chooses which Dockerfile to use:
+
+```bash
+docker build -f cache-practice/Dockerfile.single -t single-stage-demo cache-practice
+docker build -f cache-practice/Dockerfile.multi -t multi-stage-demo cache-practice
+```
+
+| Measure | Single-stage | Multi-stage |
+| --- | --- | --- |
+| Space on my machine | 1.49 GB | 208 MB |
+| Compressed size | 385 MB | 50.3 MB |
+| System packages | 429 | 105 |
+| Includes `gcc`, `make`, `git` and `curl` | Yes | No |
+
+The multi-stage image is about 86% smaller, because it starts from the slim image and leaves the first stage behind.
+
+`requests` doesn't need a compiler, so a single stage on `python:3.12-slim` is just as small here: the image from exercise 8 is 198 MB. Multi-stage builds help most when a package needs tools like `gcc` to install.
 
 ## Useful commands
 
 | Command | What it does |
 | --- | --- |
 | `docker pull <image>` | Download an image from Docker Hub |
-| `docker build -t my-python-app .` | Build an image from the Dockerfile in this folder |
+| `docker build -t <image> <folder>` | Build an image from the Dockerfile in a folder and name it (`.` means the current folder) |
+| `docker build --build-arg PYTHON_VERSION=3.13 -t <image> <folder>` | Build an image with a different value for an `ARG` |
+| `docker build -f <Dockerfile> -t <image> <folder>` | Build an image from a Dockerfile with a different name |
 | `docker images` | List local images |
-| `docker run --name <name> my-python-app` | Create and start a container with a chosen name |
-| `docker run --rm my-python-app` | Run a container and remove it when it exits |
+| `docker run --name <name> <image>` | Create and start a container with a chosen name |
+| `docker run --rm <image>` | Run a container and remove it when it exits |
+| `docker run --rm <image> <argument>` | Run a container with an argument that replaces the default from `CMD` |
+| `docker run -d <image>` | Run a container in the background |
+| `docker run -p 8080:8000 <image>` | Connect port 8080 on my machine to port 8000 in the container |
+| `docker run -e APP_ENV=testing <image>` | Set an environment variable in the container |
+| `docker ps` | List running containers |
 | `docker ps -a` | List all containers, including stopped ones |
 | `docker logs <container>` | Show a container's output |
+| `docker stop <container>` | Stop a running container |
 | `docker rm <container>` | Remove a stopped container |
+| `docker rmi <image>` | Remove an image |
 
 ## Progress
 
@@ -87,9 +326,15 @@ I started three containers from `my-python-app` and rebuilt the image before sta
 - [x] Write a Dockerfile
 - [x] Build and run a custom image
 - [x] Change the code and rebuild the image
-- [ ] Install dependencies with `requirements.txt` and add a `.dockerignore`
-- [ ] Run a web API in a container and publish its port
-- [ ] Pass configuration with environment variables
+- [x] Copy a folder into an image
+- [x] Install a package with `RUN`
+- [x] Use `ENTRYPOINT` with a default argument from `CMD`
+- [x] Run a web API in a container and publish its port
+- [x] Pass configuration with environment variables
+- [x] Choose the Python version with a build argument
+- [x] Install dependencies from `requirements.txt` and speed up builds with layer caching
+- [x] Keep files out of an image with `.dockerignore`
+- [x] Compare single-stage and multi-stage builds
 - [ ] Persist data with volumes
 - [ ] Connect containers over a Docker network
 - [ ] Run an API and a database together with Docker Compose
