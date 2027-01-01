@@ -16,8 +16,8 @@ I'm learning Docker step by step as part of my backend engineering journey. This
 | `security-practice/` | Small script that prints its user ID, for practicing how to run a container without root |
 | `secrets-practice/` | Small script that reads a password from a file, for practicing Compose secrets |
 | `production-practice/` | Small Flask app set up with production best practices |
-| `CI-Practice/` | Small Python function and its test, for practicing continuous integration (CI) |
-| `.github/workflows/ci.yaml` | GitHub Actions workflow that runs the test on every push |
+| `CI-Practice/` | Small Python function, its test and a Dockerfile, for practicing continuous integration (CI) |
+| `.github/workflows/ci.yaml` | GitHub Actions workflow that runs the test, then builds the image and pushes it to Docker Hub |
 | `app.py` | Python script that prints which mode it's running in |
 | `Dockerfile` | Instructions for building the script's image |
 | `config/settings.txt` | Sample file for practicing how to copy a folder into an image |
@@ -120,13 +120,15 @@ The script's Dockerfile also uses `ENTRYPOINT`, which is covered in [exercise 4]
 - **Secrets:** Compose can give a container a password as a file in `/run/secrets`, so it isn't in the code, the image or the environment variables.
 - **Running in production:** the app needs a production server, a health check, a restart policy and a memory limit, as well as a small image and a user that isn't root.
 - **Continuous integration:** GitHub Actions can run my tests on a fresh Linux machine after every push, so I find out quickly when a change breaks something.
+- **Publishing images automatically:** the same workflow can build an image and push it to Docker Hub after the tests pass. If a test fails, the later steps don't run, so a broken version isn't published.
+- **GitHub secrets:** a workflow can use a password or token saved in the repository's settings, so it never has to be in the code.
 - **Finding out why a container disappeared:** with `-d --rm`, a container that crashes is deleted along with its logs. Running it without `-d` shows the error in the terminal.
 - **Container lifecycle:** a container runs for as long as its main process does. The script's container exits when the script finishes, while the web API keeps running until I stop it.
 - **Image size:** on my machine, the `python:3.12` image takes 1.62 GB, while my script's image built on `python:3.12-slim` takes 178 MB. Installing `requests` or Flask brings that to about 200 MB.
 
 ## Exercises
 
-Exercises 1 to 4 use the script in the main folder, which is currently set up for exercise 4. To try an earlier one, uncomment its code in `app.py` and the `Dockerfile`, comment out the current code, and rebuild the image. Exercises 5 to 7 use the web API in `docker-config-practice`, exercises 8 to 10 use `cache-practice`, and exercises 11, 16 and 18 use `django-docker-practice`. Exercises 12 and 13 use `volumes-practice` and `bind-mount-practice`. Exercises 14 and 15 only need official images. Exercises 17, 19 and 20 use `compose-practice`, `tag-practice` and `security-practice`. Exercises 21 and 22 use `secrets-practice` and `production-practice`. Exercise 23 uses `CI-Practice` and runs on GitHub.
+Exercises 1 to 4 use the script in the main folder, which is currently set up for exercise 4. To try an earlier one, uncomment its code in `app.py` and the `Dockerfile`, comment out the current code, and rebuild the image. Exercises 5 to 7 use the web API in `docker-config-practice`, exercises 8 to 10 use `cache-practice`, and exercises 11, 16 and 18 use `django-docker-practice`. Exercises 12 and 13 use `volumes-practice` and `bind-mount-practice`. Exercises 14 and 15 only need official images. Exercises 17, 19 and 20 use `compose-practice`, `tag-practice` and `security-practice`. Exercises 21 and 22 use `secrets-practice` and `production-practice`. Exercises 23 and 24 use `CI-Practice` and run on GitHub.
 
 ### 1. Rebuild an image after changing the code
 
@@ -709,7 +711,7 @@ Docker starts the app again, so the page still opens and the "Up" time starts ov
 
 ### 23. Run tests automatically with GitHub Actions
 
-Continuous integration (CI) means that every change is tested automatically. `CI-Practice` has a small `add` function and a unit test for it. The workflow in [`.github/workflows/ci.yaml`](.github/workflows/ci.yaml) runs that test on every push:
+Continuous integration (CI) means that every change is tested automatically. `CI-Practice` has a small `add` function and a unit test for it. The workflow in [`.github/workflows/ci.yaml`](.github/workflows/ci.yaml) runs that test on every push to `main`. These are its first three steps:
 
 | Step | What it does |
 | --- | --- |
@@ -735,6 +737,41 @@ My first version of the workflow had two mistakes:
 
 - The file was in `CI-Practice/.github/workflows`. GitHub only reads workflows from `.github/workflows` in the main folder, so it would never have run.
 - The test step would have started in the main folder, where there are no tests. `working-directory: CI-Practice` makes it run in the right place.
+
+### 24. Build and push an image with GitHub Actions
+
+In exercise 19, I built an image and pushed it to Docker Hub by hand. Now the workflow does it after the test passes. These are its last three steps:
+
+| Step | What it does |
+| --- | --- |
+| Login to Docker Hub | Logs in with an access token stored as a GitHub secret |
+| Build Docker image | Builds the image from `CI-Practice` with two tags |
+| Push Docker image | Uploads both tags to Docker Hub |
+
+The setup took three steps:
+
+1. Create a repository named `ci-demo` on Docker Hub.
+2. In the Docker Hub account settings, create a personal access token with **Read & Write** permission. The default permission can't push images.
+3. In the GitHub repository, go to **Settings > Secrets and variables > Actions** and save the token as `DOCKERHUB_TOKEN`.
+
+To use this workflow in another repository, change the Docker Hub username in `ci.yaml` as well.
+
+After a push to `main`, the new image is on [Docker Hub](https://hub.docker.com/r/zarishnasir123/ci-demo):
+
+```bash
+docker pull zarishnasir123/ci-demo:latest
+docker run --rm zarishnasir123/ci-demo:latest
+```
+
+It prints the result of `add(2, 3)`:
+
+```text
+5
+```
+
+- Each image gets the tag `latest` and the ID of its Git commit, so I can tell which code is in it and go back to an older version.
+- The steps run in order, and a failed step stops the rest. If the test fails, no image is built or pushed.
+- The workflow publishes the image, but it doesn't update a server that runs it.
 
 ## Useful commands
 
@@ -812,4 +849,5 @@ My first version of the workflow had two mistakes:
 - [x] Keep a password in a Compose secret
 - [x] Set up an app with production best practices
 - [x] Run tests automatically with GitHub Actions
+- [x] Build an image and push it to Docker Hub with GitHub Actions
 - [x] Run an API and a database together with Docker Compose
